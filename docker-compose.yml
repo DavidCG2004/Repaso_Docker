@@ -1,0 +1,63 @@
+services:
+  db-primary:
+    image: mariadb:11
+    environment:
+      MARIADB_ROOT_PASSWORD: secret
+      MARIADB_DATABASE: appdb
+      MARIADB_USER: app
+      MARIADB_PASSWORD: secret
+    command: --server-id=1 --log-bin=mariadb-bin --binlog-format=ROW
+    ports:
+      - "3306:3306"
+    volumes:
+      - primary_data:/var/lib/mysql
+      - ./db/init-primary:/docker-entrypoint-initdb.d:ro
+      - ./db:/db:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -u app -psecret -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  db-replica:
+    image: mariadb:11
+    depends_on:
+      db-primary:
+        condition: service_healthy
+    environment:
+      MARIADB_ROOT_PASSWORD: secret
+    command: --server-id=2 --read-only=1
+    ports:
+      - "3307:3306"
+    volumes:
+      - replica_data:/var/lib/mysql
+      - ./db/init-replica:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -u app -psecret -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    depends_on:
+      db-primary:
+        condition: service_healthy
+      db-replica:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://app:secret@db-primary:3306/appdb
+      REPLICA_URL: mysql://app:secret@db-replica:3306/appdb
+    ports:
+      - "8080:8080"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  primary_data:
+  replica_data:
